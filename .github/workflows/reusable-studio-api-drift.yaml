@@ -299,6 +299,9 @@ jobs:
           # The generated clients are matched against the paths DECLARED in the
           # committed slices.ts — extracted textually, the file is never executed —
           # not against a *.gen.ts suffix that a smuggled file could satisfy.
+          # Read slices.ts from HEAD, not the working tree: at this point the
+          # tree reflects the sync run, which must not pick its own allowlist.
+          git show "HEAD:${prefix}build/api/slices.ts" > "${RUNNER_TEMP}/slices-head.ts"
           node -e '
             const fs = require("fs"), path = require("path");
             const src = fs.readFileSync(process.argv[1], "utf8");
@@ -315,7 +318,7 @@ jobs:
               out.push(p);
             }
             fs.writeFileSync(process.argv[3], out.join("\n") + "\n");
-          ' "${prefix}build/api/slices.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
+          ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
           while IFS= read -r f; do
             case "${f}" in
               *"/../"*|"../"*) echo "::error title=Unexpected change in the sync::${f} contains a path traversal"; exit 1 ;;
@@ -326,7 +329,7 @@ jobs:
                 fi
                 ;;
             esac
-          done < <(git diff --cached --name-only)
+          done < <(git diff --cached --no-renames --name-only)
           git diff --cached --binary > "${RUNNER_TEMP}/out/sync.patch"
           breaking=false
           if [[ "${TYPECHECK_OK}" != "true" || -n "${REMOVED}" ]]; then breaking=true; fi
@@ -413,6 +416,19 @@ jobs:
             branch="api-sync/${UI_BRANCH}/${slice}"
             echo "::group::${slice} (breaking: ${breaking})"
 
+            # A later nightly must not wipe commits a person pushed onto an
+            # open sync PR: leave branches carrying non-bot commits alone.
+            git fetch --no-tags --quiet origin "+refs/heads/${branch}:refs/remotes/origin/${branch}" 2>/dev/null || true
+            if git rev-parse -q --verify "refs/remotes/origin/${branch}" > /dev/null; then
+              foreign="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${UI_BRANCH}...${branch}" \
+                --jq '[.commits[] | select(.commit.author.email != "71881008+pimcore-deployments@users.noreply.github.com")] | length' \
+                2>/dev/null || echo "unknown")"
+              if [[ "${foreign}" != "0" ]]; then
+                echo "::notice title=${slice}::${branch} carries non-bot commits (${foreign}) — leaving the branch as it is"
+                echo "::endgroup::"; continue
+              fi
+            fi
+
             git checkout -B "${branch}" "origin/${UI_BRANCH}"
             if [[ ! -s "${dir}sync.patch" ]]; then
               echo "empty patch, skipping"; echo "::endgroup::"; continue
@@ -426,6 +442,9 @@ jobs:
             # The generated clients are matched against the paths DECLARED in the
             # committed slices.ts — extracted textually, the file is never executed —
             # not against a *.gen.ts suffix that a smuggled file could satisfy.
+            # Read slices.ts from HEAD, not the working tree: the applied patch
+            # must not be able to bring its own allowlist entries along.
+            git show "HEAD:${prefix}build/api/slices.ts" > "${RUNNER_TEMP}/slices-head.ts"
             node -e '
               const fs = require("fs"), path = require("path");
               const src = fs.readFileSync(process.argv[1], "utf8");
@@ -442,7 +461,7 @@ jobs:
                 out.push(p);
               }
               fs.writeFileSync(process.argv[3], out.join("\n") + "\n");
-            ' "${prefix}build/api/slices.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
+            ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
             while IFS= read -r f; do
               case "${f}" in
                 *"/../"*|"../"*) echo "::error title=Unexpected change in the sync::${f} contains a path traversal"; exit 1 ;;
@@ -453,9 +472,16 @@ jobs:
                   fi
                   ;;
               esac
-            done < <(git diff --cached --name-only)
+            done < <(git diff --cached --no-renames --name-only)
             git commit -m "[API] Sync the ${slice} slice with the backend (${UI_BRANCH})"
-            git push -f origin "${branch}"
+            # An unchanged result needs no push: it would only rewrite the
+            # branch tip and re-trigger CI on the open PR every night.
+            if git rev-parse -q --verify "refs/remotes/origin/${branch}" > /dev/null \
+              && git diff --quiet "refs/remotes/origin/${branch}" HEAD; then
+              echo "regenerated content matches origin/${branch} — skipping the push"
+            else
+              git push -f origin "${branch}"
+            fi
 
             title="[API] Sync the ${slice} slice with the backend (${UI_BRANCH})"
             body_file="${RUNNER_TEMP}/body-${slice}.md"

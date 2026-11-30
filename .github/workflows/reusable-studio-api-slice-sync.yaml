@@ -213,6 +213,9 @@ jobs:
           # The generated clients are matched against the paths DECLARED in the
           # committed slices.ts — extracted textually, the file is never executed —
           # not against a *.gen.ts suffix that a smuggled file could satisfy.
+          # Read slices.ts from HEAD, not the working tree: at this point the
+          # tree reflects the sync/patch, which must not pick its own allowlist.
+          git show "HEAD:${prefix}build/api/slices.ts" > "${RUNNER_TEMP}/slices-head.ts"
           node -e '
             const fs = require("fs"), path = require("path");
             const src = fs.readFileSync(process.argv[1], "utf8");
@@ -229,7 +232,7 @@ jobs:
               out.push(p);
             }
             fs.writeFileSync(process.argv[3], out.join("\n") + "\n");
-          ' "${prefix}build/api/slices.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
+          ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
           while IFS= read -r f; do
             case "${f}" in
               *"/../"*|"../"*) echo "::error title=Unexpected change in the sync::${f} contains a path traversal"; exit 1 ;;
@@ -240,7 +243,7 @@ jobs:
                 fi
                 ;;
             esac
-          done < <(git diff --cached --name-only)
+          done < <(git diff --cached --no-renames --name-only)
           git diff --cached --binary > "${RUNNER_TEMP}/api-slice-sync.patch"
           if [[ -s "${RUNNER_TEMP}/api-slice-sync.patch" ]]; then
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
@@ -309,6 +312,9 @@ jobs:
           # The generated clients are matched against the paths DECLARED in the
           # committed slices.ts — extracted textually, the file is never executed —
           # not against a *.gen.ts suffix that a smuggled file could satisfy.
+          # Read slices.ts from HEAD, not the working tree: at this point the
+          # tree reflects the sync/patch, which must not pick its own allowlist.
+          git show "HEAD:${prefix}build/api/slices.ts" > "${RUNNER_TEMP}/slices-head.ts"
           node -e '
             const fs = require("fs"), path = require("path");
             const src = fs.readFileSync(process.argv[1], "utf8");
@@ -325,7 +331,7 @@ jobs:
               out.push(p);
             }
             fs.writeFileSync(process.argv[3], out.join("\n") + "\n");
-          ' "${prefix}build/api/slices.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
+          ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
           while IFS= read -r f; do
             case "${f}" in
               *"/../"*|"../"*) echo "::error title=Unexpected change in the sync::${f} contains a path traversal"; exit 1 ;;
@@ -336,7 +342,7 @@ jobs:
                 fi
                 ;;
             esac
-          done < <(git diff --cached --name-only)
+          done < <(git diff --cached --no-renames --name-only)
 
       - name: Commit the sync
         uses: stefanzweifel/git-auto-commit-action@v7
