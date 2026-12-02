@@ -128,7 +128,7 @@ jobs:
 
       - name: Upload fix patch
         if: ${{ steps.strict.outputs.failed == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: api-client-fix-patch
           path: ${{ runner.temp }}/api-client-fix.patch
