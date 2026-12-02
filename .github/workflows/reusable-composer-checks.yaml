@@ -119,6 +119,14 @@ jobs:
                   path: ${{ steps.composer-cache.outputs.dir }}
                   key: ${{ runner.os }}-composer-${{ hashFiles('composer.json') }}
 
+            - name: "Configure Composer audit block insecure to false"
+              # Composer >= 2.10 refuses to resolve package versions with published advisories
+              # (`policy.advisories.block` defaults to true). Supported LTS lines (e.g. Pimcore
+              # 11.x) carry open advisories across their whole version range, so the solver
+              # finds nothing installable and the job fails before `composer outdated` runs.
+              # Same setting as the vulnerabilities, codeception and OSV workflows.
+              run: composer config audit.block-insecure false
+
             - name: "Install dependencies with Composer"
               id: install
               uses: "ramsey/composer-install@v4"
@@ -162,6 +170,10 @@ jobs:
                     } >> $GITHUB_ENV
                     exit 1
                 fi
+                # A repo with minimum-stability: dev sees 2.0.x-dev, 4.0.0-alpha1 and the like as
+                # the "latest" version (also dotted, e.g. 1.0.0-rc.1). They are not releases, so they are no finding. Columns
+                # are: name, current, marker, latest.
+                OUTDATED=$(echo "$OUTDATED" | awk 'tolower($4) !~ /(^dev-|-(dev|alpha|beta|rc)[.0-9]*$)/')
                 if [[ -n "$OUTDATED" ]] && echo "$OUTDATED" | grep -E ' [!~] '; then
                     echo "result=findings" >> $GITHUB_OUTPUT
                     echo "Outdated dependencies found!" >> $GITHUB_STEP_SUMMARY
