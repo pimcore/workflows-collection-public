@@ -169,11 +169,13 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
         env:
           SLICES: ${{ inputs.slices }}
+          # Caller-controlled names stay data, never script text.
+          API_SYNC_SCRIPT: ${{ inputs.api-sync-script }}
         run: |
           set -euo pipefail
           if [[ -z "${SLICES}" ]]; then
             # No slices named: sync whatever drifted against the backend.
-            npm run -s "${{ inputs.api-sync-script }}" -- --check \
+            npm run -s "${API_SYNC_SCRIPT}" -- --check \
               --schema "${RUNNER_TEMP}/backend-core.json" \
               --summary-json "${RUNNER_TEMP}/drift.json" || true
             SLICES="$(node -e 'const s=require(process.env.RUNNER_TEMP+"/drift.json");console.log(s.results.filter(r=>r.status==="drift").map(r=>r.slice).join(" "))')"
@@ -186,7 +188,7 @@ jobs:
           read -r -a slices <<< "${SLICES}"
           # An unknown slice name makes the tool exit 2 and fails this job —
           # exactly what a typo in the dispatch input should do.
-          npm run -s "${{ inputs.api-sync-script }}" -- "${slices[@]}" \
+          npm run -s "${API_SYNC_SCRIPT}" -- "${slices[@]}" \
             --schema "${RUNNER_TEMP}/backend-core.json"
           echo "synced=${SLICES}" >> "$GITHUB_OUTPUT"
 

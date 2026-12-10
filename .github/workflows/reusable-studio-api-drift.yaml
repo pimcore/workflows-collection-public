@@ -175,9 +175,12 @@ jobs:
       - name: Detect drifted slices
         id: drift
         working-directory: ${{ inputs.working-directory }}
+        env:
+          # Caller-controlled names stay data, never script text.
+          API_SYNC_SCRIPT: ${{ inputs.api-sync-script }}
         run: |
           set -euo pipefail
-          npm run -s "${{ inputs.api-sync-script }}" -- --check \
+          npm run -s "${API_SYNC_SCRIPT}" -- --check \
             --schema "${RUNNER_TEMP}/backend-core.json" \
             --summary-json "${RUNNER_TEMP}/drift.json" || true
           slices="$(node -e 'const s=require(process.env.RUNNER_TEMP+"/drift.json");console.log(JSON.stringify(s.results.filter(r=>r.status==="drift").map(r=>r.slice)))')"
@@ -225,6 +228,7 @@ jobs:
           # The matrix value never lands in script text — a slice name with
           # quote or shell characters must stay data, not code.
           SLICE: ${{ matrix.slice }}
+          API_SYNC_SCRIPT: ${{ inputs.api-sync-script }}
         run: |
           set -euo pipefail
           # Record the operations before the sync to detect removals.
@@ -242,7 +246,7 @@ jobs:
             }
             fs.writeFileSync(process.env.RUNNER_TEMP + "/ops-before.json", JSON.stringify(ops));
           '
-          npm run -s "${{ inputs.api-sync-script }}" -- "${SLICE}" \
+          npm run -s "${API_SYNC_SCRIPT}" -- "${SLICE}" \
             --schema "${RUNNER_TEMP}/backend-core.json"
 
       - name: Check for removed endpoints
@@ -280,9 +284,11 @@ jobs:
         id: tests
         if: ${{ inputs.test-script != '' }}
         working-directory: ${{ inputs.working-directory }}
+        env:
+          TEST_SCRIPT: ${{ inputs.test-script }}
         run: |
           set -euo pipefail
-          if npm run -s "${{ inputs.test-script }}"; then
+          if npm run -s "${TEST_SCRIPT}"; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
             echo "ok=false" >> "$GITHUB_OUTPUT"
@@ -512,6 +518,33 @@ jobs:
                   ;;
               esac
             done < <(git diff --cached --no-renames --name-only)
+            # Recompute the removal signal HERE: status.json comes from a job
+            # that ran repository code, so its "breaking" flag alone must not
+            # decide whether an endpoint removal lands in a mergeable PR. The
+            # typecheck verdict stays as reported — the PR's own CI re-runs it.
+            removed_now="$(node -e '
+              const { execFileSync } = require("child_process");
+              const fs = require("fs");
+              const METHODS = new Set(["get", "put", "post", "delete", "options", "head", "patch", "trace"]);
+              const ops = (spec) => {
+                const found = [];
+                for (const [p, item] of Object.entries(spec.paths ?? {}))
+                  for (const verb of Object.keys(item)) if (METHODS.has(verb.toLowerCase())) found.push(verb + " " + p);
+                return found;
+              };
+              const file = process.argv[1];
+              let before = [];
+              try { before = ops(JSON.parse(execFileSync("git", ["show", "HEAD:" + file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))); } catch { /* snapshot is new at HEAD */ }
+              const after = new Set(ops(JSON.parse(fs.readFileSync(file, "utf8"))));
+              process.stdout.write(before.filter((op) => !after.has(op)).join(", "));
+            ' "${prefix}build/api/schema/${slice}.json")"
+            if [[ -n "${removed_now}" ]]; then
+              removed="${removed_now}"
+              if [[ "${breaking}" != "true" ]]; then
+                echo "::warning title=${slice}::status.json did not flag the removed endpoints (${removed_now}) — treating the sync as breaking"
+                breaking=true
+              fi
+            fi
             git commit -m "[API] Sync the ${slice} slice with the backend (${UI_BRANCH})"
             # An unchanged result needs no push: it would only rewrite the
             # branch tip and re-trigger CI on the open PR every night.
