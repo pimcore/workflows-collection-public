@@ -92,6 +92,8 @@ jobs:
     codeception-tests:
         name: "Codeception tests"
         runs-on: "ubuntu-22.04"
+        permissions:
+            contents: read
         continue-on-error: ${{ inputs.experimental }}
         services:
             minio:
@@ -129,6 +131,7 @@ jobs:
                 repository: ${{ inputs.repository }}
                 ref: ${{ inputs.BRANCH_NAME }}
                 fetch-depth: 0
+                persist-credentials: false
 
             - uses: "actions/setup-node@v5"
               with:
@@ -169,7 +172,7 @@ jobs:
               run: composer config audit.block-insecure false
               
             - name: "Install dependencies with Composer"
-              uses: "ramsey/composer-install@v3"
+              uses: "ramsey/composer-install@v4"
               with:
                   dependency-versions: "${{ inputs.dependencies }}"
                   composer-options: "${{ inputs.composer-options }}"
