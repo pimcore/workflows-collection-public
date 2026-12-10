@@ -203,16 +203,18 @@ jobs:
         id: capture
         env:
           WORKDIR: ${{ inputs.working-directory }}
+          SYNCED: ${{ steps.run-sync.outputs.synced }}
         run: |
           set -euo pipefail
           git add -A
-          # Only generated artifacts may enter the patch: the slice snapshots
-          # and the generated clients. Anything else means the sync (or
-          # something running inside it) changed files outside its contract.
+          # Only the synced slices' generated artifacts may enter the patch:
+          # their snapshots and their declared clients. Anything else means the
+          # sync (or something inside it) changed files outside its contract.
           prefix="${WORKDIR#./}"; prefix="${prefix%/}/"; [[ "${prefix}" == "/" ]] && prefix=""
-          # The generated clients are matched against the paths DECLARED in the
-          # committed slices.ts — extracted textually, the file is never executed —
-          # not against a *.gen.ts suffix that a smuggled file could satisfy.
+          # The clients are matched against the paths DECLARED in the committed
+          # slices.ts — extracted textually, the file is never executed — and
+          # scoped to the slices actually synced, so a run cannot smuggle
+          # another slice's artifacts.
           # Read slices.ts from HEAD, not the working tree: at this point the
           # tree reflects the sync/patch, which must not pick its own allowlist.
           git show "HEAD:${prefix}build/api/slices.ts" > "${RUNNER_TEMP}/slices-head.ts"
@@ -220,26 +222,35 @@ jobs:
             const fs = require("fs"), path = require("path");
             const src = fs.readFileSync(process.argv[1], "utf8");
             const root = process.argv[2];
+            const synced = (process.argv[4] || "").split(/\s+/).filter(Boolean);
+            const declared = new Map();
+            for (const m of src.matchAll(/name:\s*([\x27"])([^\x27"]+)\1\s*,\s*outputFile:\s*([\x27"])([^\x27"]+)\3/g)) {
+              declared.set(m[2], m[4]);
+            }
             const out = [];
-            for (const m of src.matchAll(/outputFile:\s*([\x27"])([^\x27"]+)\1/g)) {
-              const p = path.posix.normalize(path.posix.join(root, "build/api", m[2]));
-              // A declared output must stay inside the working directory — otherwise
-              // a hostile slices.ts entry could allowlist any path in the repository.
-              if (p.split("/").includes("..") || (root !== "" && p !== root && !p.startsWith(root + "/"))) {
-                console.error("::error title=Invalid outputFile in slices.ts::" + m[2] + " resolves outside the working directory");
+            for (const slice of synced) {
+              // The name reaches file paths and refs — keep it boring.
+              if (!/^[A-Za-z0-9._-]+$/.test(slice) || !declared.has(slice)) {
+                console.error("::error title=Unknown slice::" + slice + " is not declared in slices.ts");
                 process.exit(1);
               }
-              out.push(p);
+              const client = path.posix.normalize(path.posix.join(root, "build/api", declared.get(slice)));
+              // A declared output must stay inside the working directory — otherwise
+              // a hostile slices.ts entry could allowlist any path in the repository.
+              if (client.split("/").includes("..") || (root !== "" && client !== root && !client.startsWith(root + "/"))) {
+                console.error("::error title=Invalid outputFile in slices.ts::" + declared.get(slice) + " resolves outside the working directory");
+                process.exit(1);
+              }
+              out.push(path.posix.join(root, "build/api/schema", slice + ".json"), client);
             }
             fs.writeFileSync(process.argv[3], out.join("\n") + "\n");
-          ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
+          ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt" "${SYNCED}"
           while IFS= read -r f; do
             case "${f}" in
               *"/../"*|"../"*) echo "::error title=Unexpected change in the sync::${f} contains a path traversal"; exit 1 ;;
-              "${prefix}"build/api/schema/*.json) ;;
               *)
                 if ! grep -qxF "${f}" "${RUNNER_TEMP}/declared-outputs.txt"; then
-                  echo "::error title=Unexpected change in the sync::${f} is neither a slice snapshot nor a client declared in slices.ts"; exit 1
+                  echo "::error title=Unexpected change in the sync::${f} is not a generated artifact of the synced slices"; exit 1
                 fi
                 ;;
             esac
@@ -306,17 +317,19 @@ jobs:
       - name: Apply the sync
         env:
           WORKDIR: ${{ inputs.working-directory }}
+          SYNCED: ${{ needs.sync.outputs.synced }}
         run: |
           set -euo pipefail
           git apply "${RUNNER_TEMP}/api-slice-sync.patch"
           git add -A
           # Re-validate in the job that holds the token and runs no repository
           # code — the capture-side check alone could be subverted by code
-          # that kept running after it.
+          # that kept running after it. Scoped to the slices actually synced.
           prefix="${WORKDIR#./}"; prefix="${prefix%/}/"; [[ "${prefix}" == "/" ]] && prefix=""
-          # The generated clients are matched against the paths DECLARED in the
-          # committed slices.ts — extracted textually, the file is never executed —
-          # not against a *.gen.ts suffix that a smuggled file could satisfy.
+          # The clients are matched against the paths DECLARED in the committed
+          # slices.ts — extracted textually, the file is never executed — and
+          # scoped to the slices actually synced, so a run cannot smuggle
+          # another slice's artifacts.
           # Read slices.ts from HEAD, not the working tree: at this point the
           # tree reflects the sync/patch, which must not pick its own allowlist.
           git show "HEAD:${prefix}build/api/slices.ts" > "${RUNNER_TEMP}/slices-head.ts"
@@ -324,26 +337,35 @@ jobs:
             const fs = require("fs"), path = require("path");
             const src = fs.readFileSync(process.argv[1], "utf8");
             const root = process.argv[2];
+            const synced = (process.argv[4] || "").split(/\s+/).filter(Boolean);
+            const declared = new Map();
+            for (const m of src.matchAll(/name:\s*([\x27"])([^\x27"]+)\1\s*,\s*outputFile:\s*([\x27"])([^\x27"]+)\3/g)) {
+              declared.set(m[2], m[4]);
+            }
             const out = [];
-            for (const m of src.matchAll(/outputFile:\s*([\x27"])([^\x27"]+)\1/g)) {
-              const p = path.posix.normalize(path.posix.join(root, "build/api", m[2]));
-              // A declared output must stay inside the working directory — otherwise
-              // a hostile slices.ts entry could allowlist any path in the repository.
-              if (p.split("/").includes("..") || (root !== "" && p !== root && !p.startsWith(root + "/"))) {
-                console.error("::error title=Invalid outputFile in slices.ts::" + m[2] + " resolves outside the working directory");
+            for (const slice of synced) {
+              // The name reaches file paths and refs — keep it boring.
+              if (!/^[A-Za-z0-9._-]+$/.test(slice) || !declared.has(slice)) {
+                console.error("::error title=Unknown slice::" + slice + " is not declared in slices.ts");
                 process.exit(1);
               }
-              out.push(p);
+              const client = path.posix.normalize(path.posix.join(root, "build/api", declared.get(slice)));
+              // A declared output must stay inside the working directory — otherwise
+              // a hostile slices.ts entry could allowlist any path in the repository.
+              if (client.split("/").includes("..") || (root !== "" && client !== root && !client.startsWith(root + "/"))) {
+                console.error("::error title=Invalid outputFile in slices.ts::" + declared.get(slice) + " resolves outside the working directory");
+                process.exit(1);
+              }
+              out.push(path.posix.join(root, "build/api/schema", slice + ".json"), client);
             }
             fs.writeFileSync(process.argv[3], out.join("\n") + "\n");
-          ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt"
+          ' "${RUNNER_TEMP}/slices-head.ts" "${prefix%/}" "${RUNNER_TEMP}/declared-outputs.txt" "${SYNCED}"
           while IFS= read -r f; do
             case "${f}" in
               *"/../"*|"../"*) echo "::error title=Unexpected change in the sync::${f} contains a path traversal"; exit 1 ;;
-              "${prefix}"build/api/schema/*.json) ;;
               *)
                 if ! grep -qxF "${f}" "${RUNNER_TEMP}/declared-outputs.txt"; then
-                  echo "::error title=Unexpected change in the sync::${f} is neither a slice snapshot nor a client declared in slices.ts"; exit 1
+                  echo "::error title=Unexpected change in the sync::${f} is not a generated artifact of the synced slices"; exit 1
                 fi
                 ;;
             esac
