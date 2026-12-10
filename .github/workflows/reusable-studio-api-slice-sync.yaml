@@ -271,6 +271,11 @@ jobs:
 
     permissions:
       contents: write
+    # Serialize the write phase per repository and target branch regardless of
+    # caller discipline. Shares its group with the drift publish job.
+    concurrency:
+      group: studio-api-sync-write-${{ github.repository }}-${{ inputs.ui-ref }}
+      cancel-in-progress: false
 
     steps:
       # The ref is caller-controlled and later expands inside a shell command

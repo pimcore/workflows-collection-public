@@ -366,6 +366,12 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+    # Serialize the write phase per repository and target branch regardless of
+    # caller discipline — a nightly and an on-demand run must not push
+    # concurrently. Shares its group with the slice-sync commit job.
+    concurrency:
+      group: studio-api-sync-write-${{ github.repository }}-${{ inputs.ui-branch }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout ${{ inputs.ui-branch }}
@@ -496,6 +502,8 @@ jobs:
                 node -e 'const s=require(process.argv[1]); if(!s.typecheckOk) process.stdout.write(" check-types fails against the regenerated client.")' "${dir}status.json"
                 echo
               fi
+              # Test failures do not gate "breaking", but they must be visible.
+              node -e 'const s=require(process.argv[1]); if(s.testsOk === false) process.stdout.write("\n⚠️ The test script fails after this sync — see the sync-slice job of the run above.\n")' "${dir}status.json"
             } > "${body_file}"
 
             existing="$(gh pr list --head "${branch}" --base "${UI_BRANCH}" --state open --json number --jq '.[0].number // empty')"

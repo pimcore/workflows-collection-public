@@ -73,6 +73,14 @@ $locale = $options['locale'] ?? null;
 $routePrefix = $options['route-prefix'] ?? '/pimcore-studio/api';
 $scopes = $toList($options['scope'] ?? null);
 
+// The authoritative implementation of the spec transformations is
+// OpenApiSpecProcessor (pimcore/studio-backend-bundle#2278) — pure and
+// kernel-free by design. When the checked-out backend ships it, delegate to
+// it so a fix there reaches the nightly snapshots too; the inline fallbacks
+// below mirror it for release lines that predate the class.
+$processor = '\Pimcore\Bundle\StudioBackendBundle\OpenApi\Service\OpenApiSpecProcessor';
+$hasProcessor = static fn (string $method): bool => class_exists($processor) && method_exists($processor, $method);
+
 // --- translations -----------------------------------------------------------
 
 $catalog = [];
@@ -107,7 +115,10 @@ if (is_array($config->components->schemas ?? null)) {
     usort($config->components->schemas, static fn ($a, $b) => $a->title <=> $b->title);
 }
 if (is_array($config->tags ?? null)) {
-    usort($config->tags, static fn ($a, $b) => $compareTagNames((string) $a->name, (string) $b->name));
+    $compare = $hasProcessor('compareTagNames')
+        ? static fn (string $a, string $b): int => $processor::compareTagNames($a, $b)
+        : $compareTagNames;
+    usort($config->tags, static fn ($a, $b) => $compare((string) $a->name, (string) $b->name));
 }
 if (is_array($config->paths ?? null)) {
     foreach ($config->paths as $pathItem) {
@@ -135,7 +146,10 @@ if ($locale !== null) {
 
 // --- restrict to scopes (mirrors OpenApiSpecProcessor::restrictToScopes) ----
 
-if ($scopes !== []) {
+if ($scopes !== [] && $hasProcessor('restrictToScopes')) {
+    fwrite(STDERR, "export-openapi: scope restriction via OpenApiSpecProcessor\n");
+    $spec = $processor::restrictToScopes($spec, $scopes);
+} elseif ($scopes !== []) {
     $spec['paths'] = array_filter(
         $spec['paths'] ?? [],
         static function (string $path) use ($scopes): bool {
@@ -214,6 +228,13 @@ if ($scopes !== []) {
 }
 
 // --- output ------------------------------------------------------------------
+
+// An empty export is never a real API state — it means a wrong --scan-path or
+// a --scope typo, and downstream it reads as "every endpoint was removed"
+// (one breaking draft PR plus issue per slice). Refuse it loudly instead.
+if (($spec['paths'] ?? []) === []) {
+    $fail('The export produced no paths — check --scan-path and --scope; refusing to write an empty spec.');
+}
 
 $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
 if (isset($options['pretty'])) {

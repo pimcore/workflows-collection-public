@@ -152,5 +152,5 @@ jobs:
       - name: Fail on strict drift
         if: ${{ steps.strict.outputs.failed == 'true' }}
         run: |
-          echo "::error title=API client drift::A slice touched by this PR is inconsistent: the committed *.gen.ts does not match codegen(snapshot). Regenerate it with 'npm run api:check -- --fix <slice>' (or apply the api-client-fix-patch artifact of this run) and commit snapshot and client together."
+          echo "::error title=API client drift::A slice touched by this PR is inconsistent: the committed *.gen.ts does not match codegen(snapshot). Regenerate it with 'npm run api:check -- --fix <slice>' (or apply the api-client-fix-patch artifact of this run) and commit snapshot and client together. If the backend itself changed, resync the snapshot instead: 'npm run api:sync -- <slice> --schema <exported spec>', or dispatch the 'Studio API Slice Sync' workflow for your branch."
           exit 1
