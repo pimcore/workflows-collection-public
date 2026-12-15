@@ -96,6 +96,8 @@ jobs:
   codeception-tests:
     name: "Codeception tests"
     runs-on: "ubuntu-22.04"
+    permissions:
+      contents: read
     continue-on-error: ${{ inputs.EXPERIMENTAL == 'true' }}
     env:
       SYMFONY_DEPRECATIONS_HELPER: "weak"
@@ -166,6 +168,7 @@ jobs:
         uses: "actions/checkout@v5.0.1"
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: "Get target branch information"
         id: branch-info
@@ -215,7 +218,7 @@ jobs:
 
       - name: Install SSH Key # this is necessary for Composer to be able to clone source from pimcore/ee-pimcore
         if: ${{ inputs.PRIVATE_REPO == 'true' }}
-        uses: shimataro/ssh-key-action@v2.8.0
+        uses: shimataro/ssh-key-action@v2.8.1
         with:
           key: ${{ secrets.SSH_PRIVATE_KEY_PIMCORE_DEPLOYMENTS_USER }}
           known_hosts: ".... we add this in the next step ;-)"
@@ -293,7 +296,7 @@ jobs:
           fi
 
       - name: "Install dependencies with Composer"
-        uses: "ramsey/composer-install@v3"
+        uses: "ramsey/composer-install@v4"
         with:
           dependency-versions: "${{ inputs.DEPENDENCIES }}"
       

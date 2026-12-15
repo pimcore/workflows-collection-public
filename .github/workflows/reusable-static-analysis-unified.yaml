@@ -114,7 +114,7 @@ jobs:
 
       - name: "Install SSH Key"
         if: ${{ inputs.private_repo == 'true' }}
-        uses: shimataro/ssh-key-action@v2.8.0
+        uses: shimataro/ssh-key-action@v2.8.1
         with:
           key: ${{ secrets.SSH_PRIVATE_KEY_PIMCORE_DEPLOYMENTS_USER }}
           known_hosts: ".... we add this in the next step ;-)"
@@ -131,6 +131,12 @@ jobs:
           REQUIRE_ADMIN_BUNDLE: ${{ inputs.REQUIRE_ADMIN_BUNDLE }}
         run: |
           .github/ci/scripts/setup-pimcore-environment.sh
+
+      - name: "Configure Composer audit block insecure to false"
+        # CI must be able to install the pinned dependency versions even when they are affected by
+        # published advisories — supported LTS lines (e.g. Pimcore 11.x) carry open advisories
+        # across their whole version range, so this applies to highest and lowest alike.
+        run: composer config audit.block-insecure false
 
       - name: "Update Pimcore version"
         if: ${{ inputs.INSTALL_PIMCORE == 'true' }}
@@ -165,7 +171,7 @@ jobs:
           fi
 
       - name: "Install dependencies with Composer"
-        uses: ramsey/composer-install@v3
+        uses: ramsey/composer-install@v4
         with:
           dependency-versions: ${{ matrix.dependencies }}
           composer-options: ${{ inputs.COMPOSER_OPTIONS }}

@@ -16,6 +16,14 @@ name: "Reusable Guardrail: Dev-Team membership"
 
 on:
   workflow_call:
+    inputs:
+      runs-on:
+        description: >-
+          Runner label for this workflow's jobs, e.g. a self-hosted runner. Empty or
+          unset falls back to the GitHub-hosted ubuntu-latest.
+        required: false
+        type: string
+        default: "ubuntu-latest"
     secrets:
       MEMBERSHIP_GUARD_TOKEN:
         required: true
@@ -35,7 +43,7 @@ permissions:
 jobs:
   membership:
     name: "Guardrail: Dev-Team membership"
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
     outputs:
       bypass: ${{ steps.check.outputs.bypass }}
       bypassed_prs: ${{ steps.check.outputs.bypassed_prs }}
@@ -43,14 +51,14 @@ jobs:
       # Load lib.js from this collection on `main` (stable ref). Changing logic is
       # just edit + push to main — no ref change needed here. Public repo, trusted
       # ref (never the PR head) → no token needed for checkout.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.0.1
         with:
           repository: pimcore/workflows-collection-public
           ref: main
           path: _central
 
       - id: check
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           github-token: ${{ secrets.MEMBERSHIP_GUARD_TOKEN }}
           script: |

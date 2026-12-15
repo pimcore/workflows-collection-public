@@ -3,6 +3,13 @@ name: "Reusable composer vulnerabilities check"
 on:
     workflow_call:
         inputs:
+            runs-on:
+              description: >-
+                Runner label for this workflow's jobs, e.g. a self-hosted runner. Empty or
+                unset falls back to the GitHub-hosted ubuntu-latest.
+              required: false
+              type: string
+              default: "ubuntu-latest"
             php-version:
               required: false
               default: "8.2"
@@ -19,20 +26,22 @@ on:
               default: false
               type: boolean
 
+# No Teams post here any more: the daily summary in workflows-centralized
+# (composer-checks-summary) reads the findings artifact uploaded below and posts one
+# grouped message per day — clean, findings, failed and did-not-run alike
+# (DevOps-Tasks#76).
 permissions:
   contents: read
 
 jobs:
     composer-checks:
         name: "Composer Checks"
-        runs-on: "ubuntu-latest"
-        outputs:
-          has_vulnerabilities: ${{ steps.vulnerabilities.outputs.found }}
-          vulnerabilities_text: ${{ steps.vulnerabilities.outputs.text }}
+        runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
         env:
           IGNORE_LIST_KEY: ${{ inputs.ignore-list }}
         steps:
             - name: "Checkout depdendent workflow code"
+              id: checkout
               uses: "actions/checkout@v5.0.1"
               with:
                   ref: ${{ inputs.branch }}
@@ -52,7 +61,7 @@ jobs:
 
             - name: Install SSH Key # this is necessary for Composer to be able to clone source from pimcore/ee-pimcore
               if: ${{ inputs.private-repo == true }}
-              uses: shimataro/ssh-key-action@v2.8.0
+              uses: shimataro/ssh-key-action@v2.8.1
               with:
                 key: ${{ secrets.SSH_PRIVATE_KEY_PIMCORE_DEPLOYMENTS_USER }}
                 known_hosts: ".... we add this in the next step ;-)"
@@ -73,8 +82,18 @@ jobs:
                   path: ${{ steps.composer-cache.outputs.dir }}
                   key: ${{ runner.os }}-composer-${{ hashFiles('composer.json') }}
 
+            - name: "Configure Composer audit block insecure to false"
+              # Composer >= 2.10 refuses to resolve package versions with published advisories
+              # (`policy.advisories.block` defaults to true). Supported LTS lines (e.g. Pimcore
+              # 11.x) carry open advisories across their whole version range, so the solver
+              # finds nothing installable and the job fails before it audits anything. Keep the
+              # solver decoupled from advisory state here — the audit step below is what reports
+              # the advisories. Same setting as the codeception and OSV workflows.
+              run: composer config audit.block-insecure false
+
             - name: "Install dependencies with Composer"
-              uses: "ramsey/composer-install@v3"
+              id: install
+              uses: "ramsey/composer-install@v4"
               with:
                   dependency-versions: "highest"
                   composer-options: "--no-scripts"
@@ -119,38 +138,105 @@ jobs:
                 set +e
                 # Abandoned packages are still listed in the output, but no longer influence the
                 # exit code - otherwise they get reported as security vulnerabilities.
-                VULNERABILITIES=$(composer audit --abandoned=report)
+                VULNERABILITIES=$(composer audit --abandoned=report 2> composer-audit.err)
                 EXIT_CODE=$?
                 set -e
 
+                # Composer writes its headings ("Found N security vulnerability advisories",
+                # "No security vulnerability advisories found.") through its error output, the
+                # tables through stdout. Which of the two a given runner captures has differed
+                # from what Composer's source suggests, so every decision below is taken on both
+                # streams together, never on stdout alone.
+                AUDIT_OUTPUT="$VULNERABILITIES"
+                if [ -s composer-audit.err ]; then
+                    AUDIT_OUTPUT="$(cat composer-audit.err)"$'\n'"$VULNERABILITIES"
+                fi
+
                 echo "Raw composer audit output:"
-                echo "$VULNERABILITIES"
+                echo "$AUDIT_OUTPUT"
+
+                # A nonzero exit is only a result when composer says so; otherwise it is an
+                # execution error (a network failure reaching the advisory API, say) and must
+                # fail the job rather than pass as "vulnerabilities found" with an empty list.
+                if [ "$EXIT_CODE" -ne 0 ] && ! echo "$AUDIT_OUTPUT" | grep -qE 'Found [0-9]+ security vulnerability advisor'; then
+                    echo "composer audit failed (exit $EXIT_CODE), see the step log" >> $GITHUB_STEP_SUMMARY
+                    {
+                      echo "AUDIT_ENV<<EOF"
+                      echo "$AUDIT_OUTPUT"
+                      echo "EOF"
+                    } >> $GITHUB_ENV
+                    exit 1
+                fi
+
+                # Kept for the findings file below, whatever the exit code.
+                {
+                  echo "AUDIT_ENV<<EOF"
+                  echo "$AUDIT_OUTPUT"
+                  echo "EOF"
+                } >> $GITHUB_ENV
 
                 if [ "$EXIT_CODE" -ne 0 ]; then
                     echo "Security vulnerabilities found!" >> $GITHUB_STEP_SUMMARY
-                    echo "$VULNERABILITIES" | awk '{print "- " $0}' >> $GITHUB_STEP_SUMMARY
+                    echo "$AUDIT_OUTPUT" | awk '{print "- " $0}' >> $GITHUB_STEP_SUMMARY
 
                     echo "found=true" >> $GITHUB_OUTPUT
-                    {
-                      echo "text<<EOF"
-                      echo "Please check the following link for details:"
-                      echo "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-                      echo ""
-                      echo "**Vulnerabilities found:**"
-                      echo '```'
-                      echo "$VULNERABILITIES"
-                      echo '```'
-                      echo ""
-                      echo "If the list is too long, please refer to the link above."
-                      echo "EOF"
-                    } >> $GITHUB_OUTPUT
                 fi
 
-    notify:
-        needs: composer-checks
-        if: ${{ needs.composer-checks.outputs.has_vulnerabilities == 'true' }}
-        uses: pimcore/workflows-collection-public/.github/workflows/reusable-teams-notify.yaml@main
-        with:
-          title: "${{ github.repository }}@${{ inputs.branch }} vulnerabilities report"
-          text: ${{ needs.composer-checks.outputs.vulnerabilities_text }}
-        secrets: inherit
+            # Written on EVERY path, including a failed checkout or install: the daily
+            # summary in workflows-centralized (composer-checks-summary) reads one of these
+            # per leg and reports "clean", "findings" and "failed" alike. A Teams card
+            # only on findings cannot distinguish "nothing found" from "never got that
+            # far" (DevOps-Tasks#76). The `failed_step` names the first failed step so the
+            # summary can say why without opening the run.
+            - name: Write findings file for the daily summary
+              if: always()
+              id: findings
+              env:
+                CHECK: vulnerabilities
+                BRANCH: ${{ inputs.branch }}
+                PHP_VERSION: ${{ inputs.php-version }}
+                IGNORE_LIST: ${{ inputs.ignore-list }}
+                JOB_STATUS: ${{ job.status }}
+                FOUND: ${{ steps.vulnerabilities.outputs.found }}
+                OUTCOME_CHECKOUT: ${{ steps.checkout.outcome }}
+                OUTCOME_INSTALL: ${{ steps.install.outcome }}
+                OUTCOME_AUDIT: ${{ steps.vulnerabilities.outcome }}
+                RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+              run: |
+                set -euo pipefail
+                STATUS=failed; FAILED_STEP=""
+                if [[ "$FOUND" == "true" ]]; then
+                  STATUS=findings
+                elif [[ "$JOB_STATUS" == "success" ]]; then
+                  STATUS=clean
+                else
+                  for pair in "checkout=$OUTCOME_CHECKOUT" "install=$OUTCOME_INSTALL" "audit=$OUTCOME_AUDIT"; do
+                    if [[ "${pair#*=}" == "failure" ]]; then FAILED_STEP="${pair%%=*}"; break; fi
+                  done
+                fi
+                jq -n \
+                  --arg check "$CHECK" --arg repository "$GITHUB_REPOSITORY" --arg branch "$BRANCH" \
+                  --arg php "$PHP_VERSION" --arg ignore_list "$IGNORE_LIST" --arg status "$STATUS" \
+                  --arg failed_step "$FAILED_STEP" --arg summary "${AUDIT_ENV:-}" \
+                  --arg run_url "$RUN_URL" --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+                  '{schema: 1, check: $check, repository: $repository, branch: $branch, php: $php,
+                    ignore_list: $ignore_list, status: $status, failed_step: $failed_step,
+                    summary: $summary, run_url: $run_url, run_id: ($run_id | tonumber),
+                    run_attempt: ($run_attempt | tonumber), generated_at: (now | todate)}' \
+                  > composer-findings.json
+                cat composer-findings.json
+                # Artifact names must be unique per run and may not contain / \ " : < > | * ?
+                NAME=$(printf 'composer-findings-%s-%s-php%s-%s' "$CHECK" "$BRANCH" "$PHP_VERSION" "${IGNORE_LIST:-none}" | tr -c 'A-Za-z0-9._-' '-')
+                echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+            - name: Upload findings file
+              if: always()
+              uses: actions/upload-artifact@v6
+              with:
+                name: ${{ steps.findings.outputs.name }}
+                path: composer-findings.json
+                retention-days: 7
+                if-no-files-found: error
+                # A re-run keeps the earlier attempt's artifacts; without this the upload
+                # fails on "artifact already exists" and every re-run leg goes red here.
+                overwrite: true
