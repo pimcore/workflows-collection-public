@@ -6,5 +6,5 @@
 # pimcore/studio-backend-bundle 2025.4.14.
 [[IgnoredVulns]]
 id = "GHSA-f97c-ph8j-8vff"
-ignoreUntil = 2026-12-31
+ignoreUntil = 2027-06-30
 reason = "Fixed in 2025.4.6: CreateController is IsGranted(CLASS_DEFINITION) in v2025.4.14, DATA_OBJECTS in v2025.4.5"

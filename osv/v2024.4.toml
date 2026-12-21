@@ -1,33 +1,3 @@
-[[IgnoredVulns]]
-id = "GHSA-7q22-x757-cmgc"
-# ignoreUntil = 2022-11-09 # Optional exception expiry date
-reason = "Low impact."
-[[IgnoredVulns]]
-id = "GHSA-h4ph-crvj-9h92"
-reason = "Fixed in LTS"
-[[IgnoredVulns]]
-id = "GHSA-3234-gxc3-pq6f"
-reason = "Fixed in LTS"
-[[IgnoredVulns]]
-id = "GHSA-332x-r494-54fq"
-reason = "Fixed in LTS"
-[[IgnoredVulns]]
-id = "GHSA-36fc-7wjg-mfvj"
-reason = "Fixed in LTS"
-[[IgnoredVulns]]
-id = "GHSA-jwcc-gv4m-93x6"
-reason = "Fixed in LTS"
-[[IgnoredVulns]]
-id = "GHSA-r2f4-ff2p-xc64"
-reason = "Fixed in LTS"
-[[IgnoredVulns]]
-id = "GHSA-wc7j-g8wx-m2qx"
-reason = "Fixed in LTS"
-[[IgnoredVulns]]
-id = "GHSA-7p36-fq2r-4h7r"
-reason = "Fixed in LTS"
-
-
 # The three entries below are false positives caused by the advisories' catch-all
 # range (introduced: 0 -> fixed: 12.3.9 / 12.3.10). Pimcore publishes two parallel
 # version schemes on the same Packagist package (semver 11.5.x / 12.3.x and
@@ -48,3 +18,15 @@ reason = "Fixed in LTS: field-name hardening backported to 11.5 on 2026-06-12 (e
 id = "GHSA-w23p-wrp7-ch38"
 ignoreUntil = 2026-12-31
 reason = "Fixed in LTS: Hotspotimage unserialize restricted to MarkerHotspotItem in v11.5.25, unrestricted in v11.5.14 (backport of pimcore #19181)"
+
+# nesbot/carbon 2.x has no patched release (both advisories are fixed in 3.15.2
+# only) and this line resolves carbon 2.73.0. Ignored until the 2024.4 LTS ends.
+[[IgnoredVulns]]
+id = "GHSA-2v85-79j8-g549"
+ignoreUntil = 2026-12-31
+reason = "No patched carbon 2.x release, 2024.4 LTS ends 2026-12-31"
+
+[[IgnoredVulns]]
+id = "GHSA-5m4p-gmwq-gpww"
+ignoreUntil = 2026-12-31
+reason = "No patched carbon 2.x release, 2024.4 LTS ends 2026-12-31"
