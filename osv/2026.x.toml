@@ -4,5 +4,5 @@
 # #[IsGranted(CLASS_DEFINITION)] on both 2026.2 and 2026.x.
 [[IgnoredVulns]]
 id = "GHSA-f97c-ph8j-8vff"
-ignoreUntil = 2026-12-31
+ignoreUntil = 2027-06-30
 reason = "Fixed on 2026.x: CreateController guarded by CLASS_DEFINITION (studio-backend-bundle #1886, released as 2026.1.6)"
